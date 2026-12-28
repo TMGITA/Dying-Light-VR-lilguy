@@ -44,7 +44,7 @@ static std::string ReadFile(const char* p)
 int main()
 {
     {   // the update source: the repo's latest-release API address (2026-11-15); a local folder still wins
-        CHECK(std::string(kRepoUrl) == "https://api.github.com/repos/bymodify-ux/Dying-Light-VR/releases/latest");
+        CHECK(std::string(kRepoUrl) == "https://api.github.com/repos/TMGITA/Dying-Light-VR-lilguy/releases/latest");
         CHECK(UpdateSourceFor(kRepoUrl, L"") == UpdateSource::GitHub);
         CHECK(UpdateSourceFor("", L"") == UpdateSource::None);
         CHECK(UpdateSourceFor(kRepoUrl, L"D:\\rel") == UpdateSource::Local);

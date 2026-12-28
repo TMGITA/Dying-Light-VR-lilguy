@@ -13483,7 +13483,7 @@ bool ArmSwingSprintPoll(bool blocked)
         input.allowed &= dlvr::GetControllerSqueezeRaw(hand, grip) && grip < 0.35f &&
             dlvr::GetControllerTrigger(hand, trigger) && trigger < 0.15f;
     }
-    if (g_vrArmSwingJump && jumpGesture.Update(input)) { g_armJumpUntilMs = now + 70; }
+    if (g_vrArmSwingJump && jumpGesture.Update(input)) { g_armJumpUntilMs = now + 150; }
     if (!canSprint) { return false; }
     const bool swinging = gesture.Update(input);
     const bool wantsSprint = hold.Step(swinging, input.allowed, input.seconds);

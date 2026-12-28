@@ -214,10 +214,10 @@ private:
 // height or higher. Heights are relative to the head, so standing up does nothing.
 class ArmSwingJump {
 public:
-    static constexpr float kStartBelowHead = 0.40f;  // both hands begin at least this far under the head
-    static constexpr float kEndBelowHead   = 0.20f;  // and finish no lower than this
-    static constexpr float kMinRise        = 0.35f;  // metres each hand must travel up
-    static constexpr double kMaxSeconds    = 0.40;   // slower than this is a reach, not a swing
+    static constexpr float kStartBelowHead = 0.30f;  // both hands begin at least this far under the head
+    static constexpr float kEndBelowHead   = 0.30f;  // and finish no lower than this
+    static constexpr float kMinRise        = 0.25f;  // metres each hand must travel up
+    static constexpr double kMaxSeconds    = 0.60;   // slower than this is a reach, not a swing
 
     void Reset() { *this = {}; }
     // True once per qualifying swing.
@@ -230,10 +230,10 @@ public:
         last_ = in.seconds;
         generation_ = in.generation;
         if (y[0] < -kStartBelowHead && y[1] < -kStartBelowHead) {
-            // Follow the lowest point; the clock runs from the last time both hands were still down there.
+            // Follow the lowest point; the clock starts when both hands first dip together.
             low_[0] = armed_ ? std::min(low_[0], y[0]) : y[0];
             low_[1] = armed_ ? std::min(low_[1], y[1]) : y[1];
-            if (!armed_ || y[0] - low_[0] < .05f || y[1] - low_[1] < .05f) { startedAt_ = in.seconds; }
+            if (!armed_) { startedAt_ = in.seconds; }
             armed_ = true;
             return false;
         }
