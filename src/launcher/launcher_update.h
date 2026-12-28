@@ -20,7 +20,7 @@ namespace dlvr::launcher {
 
 // The GitHub repo's API URL for its latest release - the ONE place it is set (spec 12.1; repo created 2026-11-15, PRIVATE at
 // first: until it is public the API answers 404 to the launcher, which does not sign in, and CheckForUpdates says so).
-inline const char* kRepoUrl = "https://api.github.com/repos/bymodify-ux/Dying-Light-VR/releases/latest";
+inline const char* kRepoUrl = "https://api.github.com/repos/TMGITA/Dying-Light-VR-lilguy/releases/latest";
 
 inline const char* kPreviousDir = "dlvr/previous/";
 

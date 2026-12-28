@@ -356,9 +356,9 @@ void KeepOn(bool want)
         "itself under a held rope (ours then lets go) ***", static_cast<unsigned long long>(kEndJccRva), want ? "skipped" : "restored");
 }
 
-bool Install()
+// Addresses only - patches nothing.
+bool ResolveAddresses()
 {
-    if (g_inst != 0) { return g_inst == 1; }
     if (!g_gd) {
         const HMODULE gd = GetModuleHandleA("gamedll_x64_rwdi.dll");
         const HMODULE en = GetModuleHandleA("engine_x64_rwdi.dll");
@@ -373,6 +373,13 @@ bool Install()
         g_rWalkVtRva = buildrva::Eng(kWalkFullVtRva);
         g_gd = gdb;
     }
+    return true;
+}
+
+bool Install()
+{
+    if (g_inst != 0) { return g_inst == 1; }
+    if (!ResolveAddresses()) { return false; }
     if (!ClimbNativeBuildSupported()) {
         if (++g_instTries < 600) { return false; }   // climbing's guard is a try-lock: ~10 s of walk calls before it is a refusal
         InterlockedExchange(&g_inst, -1);
@@ -804,6 +811,13 @@ static int RopeTargetNow()
     if (!RdF3(ctl + kRopeHookOff, pt) || !RdF3(ctl + kRopeTargetDir, dir) || !RdB(ctl + kRopeRefused, &refused)) { return -1; }
     const bool stored = (pt[0] != 0.0f || pt[1] != 0.0f || pt[2] != 0.0f) && (dir[0] != 0.0f || dir[1] != 0.0f || dir[2] != 0.0f);
     return stored && !refused ? 1 : 0;
+}
+
+int PlayerAirborne(uintptr_t player)
+{
+    if (!player || !ResolveAddresses()) { return -1; }
+    const char* why = nullptr;
+    return WalkAirborne(WalkIface(player, &why));
 }
 
 void GrappleRopePadByte(unsigned char* p)
