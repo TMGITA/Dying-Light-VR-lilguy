@@ -20,6 +20,9 @@ constexpr int       kRopeStatePull = 3;
 // holds the player, or the body flies free on the rope's last velocity). moveCtl = MoveController is the active IMoveController.
 bool GrappleRopeWalk(uintptr_t player, const float in[3], float out[3], bool moveCtl);
 
+// Is the player's walk body off the ground: 1 / 0, -1 unreadable. Works with grapple_rope_swing off.
+int PlayerAirborne(uintptr_t player);
+
 // The pad chain (ovr2xr.cpp, pad thread): RT (p[0x09]) withheld while a rope holds; LT (p[0x08]) held back while the throw wait waits.
 void GrappleRopePadByte(unsigned char* p);
 

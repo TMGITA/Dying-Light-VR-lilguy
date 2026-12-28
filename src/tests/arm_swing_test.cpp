@@ -326,6 +326,43 @@ int main() {
         Check(!button.Step(true, true, false, true, 1310), "native click overrides gesture ownership");
         Check(!button.Step(true, false, false, true, 1320), "manual override is not undone by a later gesture stop");
     }
+    {
+        SprintHold hold;
+        Check(hold.Step(true,true,1.0),"hold follows the gesture");
+        Check(hold.Step(false,true,1.5),"a short dropout keeps running");
+        Check(!hold.Step(false,true,1.8),"a long stop ends the run");
+        Check(hold.Step(true,true,2.0) && !hold.Step(false,false,2.01),"gripping ends the run at once");
+    }
+    for(float hz:{60.f,90.f,120.f}) {
+        const auto swing=[hz](float seconds,float to,bool both) {
+            ArmSwingJump jump;int fired=0;
+            for(int i=0;i<int(hz*2);++i) {
+                auto in=Sample(i,hz,0);
+                const float u=std::min(1.f,std::max(0.f,(i/hz-.5f)/seconds));
+                in.hand[0].y=1.0f+(to-1.0f)*u;
+                if(both) in.hand[1].y=in.hand[0].y;
+                fired+=jump.Update(in);
+            }
+            return fired;
+        };
+        Check(swing(.25f,1.75f,true)==1,"both arms swung up jumps once");
+        Check(swing(1.0f,1.75f,true)==0,"a slow raise does not jump");
+        Check(swing(.25f,1.75f,false)==0,"one arm does not jump");
+        Check(swing(.25f,1.30f,true)==0,"a small lift does not jump");
+    }
+    {
+        AirSprint air;bool landed=false;
+        Check(!air.Step(false,1,false,0,landed),"a jump from a walk does not sprint");
+        Check(!air.Step(true,0,false,10,landed),"nothing to hold on the ground");
+        Check(air.Step(true,1,false,20,landed) && air.Step(false,1,false,900,landed),"held while airborne");
+        Check(!air.Step(false,0,false,1000,landed) && landed,"landing ends it");
+        air.Step(true,1,false,2000,landed);
+        Check(!air.Step(true,1,true,2100,landed) && !landed,"stick click ends it");
+        air.Reset();air.Step(true,1,false,0,landed);
+        Check(!air.Step(true,1,false,6000,landed) && !air.Step(true,1,false,6010,landed),"stuck flag times out");
+        SprintHold hold;hold.Resume();
+        Check(hold.Step(false,true,50.0) && !hold.Step(false,true,50.8),"one hold period after landing");
+    }
     std::printf("Arm-swing sprint: %u checks passed\n",checks);
     return 0;
 }

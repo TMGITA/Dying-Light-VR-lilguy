@@ -163,6 +163,95 @@ public:
     }
 };
 
+// Keeps an established run alive across short gesture dropouts (a hand leaving
+// tracking, one weak stroke). The caller Reset()s it on stick release, menus etc.
+class SprintHold {
+public:
+    static constexpr double kHoldSeconds = 0.7;
+    void Reset() { *this = {}; }
+    // After a landing: allow one hold period for the arm swing to be picked up again.
+    void Resume() { held_ = resume_ = true; }
+    bool Step(bool gesture, bool handsAllowed, double seconds)
+    {
+        if (!handsAllowed) { Reset(); return false; }
+        if (resume_) { resume_ = false; last_ = seconds; }
+        if (gesture) { held_ = true; last_ = seconds; return true; }
+        held_ = held_ && seconds >= last_ && seconds - last_ < kHoldSeconds;
+        return held_;
+    }
+private:
+    bool held_ = false, resume_ = false;
+    double last_ = 0;
+};
+
+// Keeps a run going through a jump or a drop, whatever the hands and forward
+// stick do, until the player lands or clicks the stick.
+class AirSprint {
+public:
+    static constexpr std::uint64_t kMaxMs = 5000;   // safety if the in-air flag sticks
+    void Reset() { *this = {}; }
+    bool Active() const { return active_; }
+    // airborne: 1 yes, 0 no, -1 unreadable. landed is set on the poll that touches down.
+    bool Step(bool running, int airborne, bool stickClick, std::uint64_t nowMs, bool& landed)
+    {
+        landed = false;
+        if (airborne != 1 || stickClick) {
+            landed = active_ && airborne == 0 && !stickClick;
+            active_ = false;
+            if (airborne == 0) { spent_ = false; }
+            return false;
+        }
+        if (!active_ && running && !spent_) { active_ = true; began_ = nowMs; }
+        if (active_ && nowMs - began_ >= kMaxMs) { active_ = false; spent_ = true; }
+        return active_;
+    }
+private:
+    bool active_ = false, spent_ = false;
+    std::uint64_t began_ = 0;
+};
+
+// Jump: both hands swung upward together, from below the chest to about shoulder
+// height or higher. Heights are relative to the head, so standing up does nothing.
+class ArmSwingJump {
+public:
+    static constexpr float kStartBelowHead = 0.40f;  // both hands begin at least this far under the head
+    static constexpr float kEndBelowHead   = 0.20f;  // and finish no lower than this
+    static constexpr float kMinRise        = 0.35f;  // metres each hand must travel up
+    static constexpr double kMaxSeconds    = 0.40;   // slower than this is a reach, not a swing
+
+    void Reset() { *this = {}; }
+    // True once per qualifying swing.
+    bool Update(const ArmSwingInput& in)
+    {
+        if (!in.allowed || !in.tracked || !std::isfinite(in.seconds)) { Reset(); return false; }
+        const float y[2] = { in.hand[0].y - in.head.y, in.hand[1].y - in.head.y };
+        if (!std::isfinite(y[0]) || !std::isfinite(y[1]) || in.seconds < last_ || in.seconds - last_ > .1
+            || in.generation != generation_) { armed_ = false; }
+        last_ = in.seconds;
+        generation_ = in.generation;
+        if (y[0] < -kStartBelowHead && y[1] < -kStartBelowHead) {
+            // Follow the lowest point; the clock runs from the last time both hands were still down there.
+            low_[0] = armed_ ? std::min(low_[0], y[0]) : y[0];
+            low_[1] = armed_ ? std::min(low_[1], y[1]) : y[1];
+            if (!armed_ || y[0] - low_[0] < .05f || y[1] - low_[1] < .05f) { startedAt_ = in.seconds; }
+            armed_ = true;
+            return false;
+        }
+        if (!armed_) { return false; }
+        if (in.seconds - startedAt_ > kMaxSeconds) { armed_ = false; return false; }
+        for (int h = 0; h < 2; ++h) {
+            if (y[h] < -kEndBelowHead || y[h] - low_[h] < kMinRise) { return false; }
+        }
+        armed_ = false;   // hands must come back down before the next jump
+        return true;
+    }
+private:
+    bool armed_ = false;
+    float low_[2]{};
+    double startedAt_ = 0, last_ = 0;
+    std::uint64_t generation_ = 0;
+};
+
 // Dying Light's native sprint action is a toggle. Keep each edge visible to
 // the game and only send a stop for a sprint this gesture started.
 class SprintButton {

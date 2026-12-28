@@ -1115,6 +1115,9 @@ bool  g_vrSprint = true;
 //      (D-184 follower; the key stays, D-156). (Tier C via climbing_enable - Jay; contributed by thefreemike31, 1.075 patch). Needs
 //      vr_sprint and Sprint bound to L3. tree=INERT at 0. HEADSET.
 bool  g_vrArmSwingSprint = false;
+// [DEP: vr_arm_swing_jump] required-for=jump by swinging both arms up (ArmSwingSprintPoll -> g_armJumpUntilMs).
+bool  g_vrArmSwingJump = true;
+ULONGLONG g_armJumpUntilMs = 0;   // the jump button is held down until this tick
 bool  g_vrMove = true;
 // Camera/body decoupling: counter-rotate injected movement by head yaw so
 // looking around never curves where the character travels. See the block in
@@ -1505,6 +1508,9 @@ const Setting kSettings[] = {
     S_BOOL_FOLLOWS("vr_arm_swing_sprint", g_vrArmSwingSprint, dlvr::ClimbingEnable, "Arm-swing sprint", "VR Comfort",
            "Follows climbing_enable. Push the left stick forward and pump both arms. Keep the grips and triggers open. "
            "Left stick click still works; keep Sprint bound to that click."),
+    S_BOOL("vr_arm_swing_jump", g_vrArmSwingJump, "Arm-swing jump", "VR Comfort",
+           "Swing both arms up together, from below your chest to shoulder height or higher, to jump. "
+           "Keep the grips and triggers open."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -13401,14 +13407,17 @@ bool ArmSwingSprintPoll(bool blocked)
 {
     static dlvr::armsprint::ArmSwingSprint gesture;
     static dlvr::armsprint::SprintButton button;
-    static bool wasEnabled = false;
-    const auto cancel = [&] { gesture.Reset(); button = {}; return false; };
-    if (!g_vrArmSwingSprint) {
+    static dlvr::armsprint::SprintHold hold;
+    static dlvr::armsprint::ArmSwingJump jumpGesture;
+    static dlvr::armsprint::AirSprint air;
+    static bool wasEnabled = false, wasRunning = false, wasSprinting = false;
+    const auto cancel = [&] { gesture.Reset(); hold.Reset(); jumpGesture.Reset(); air.Reset(); button = {}; wasRunning = wasSprinting = false; return false; };
+    if (!g_vrArmSwingSprint && !g_vrArmSwingJump) {
         if (wasEnabled) { wasEnabled = false; cancel(); }
         return false;
     }
     wasEnabled = true;
-    if (!g_vrSprint || blocked || !dlvr::AfwData3Allowed() || dlvr::ClimbInputOwned()) { return cancel(); }
+    if (blocked || !dlvr::AfwData3Allowed() || dlvr::ClimbInputOwned()) { return cancel(); }
     static const bool leftClickBound = [] {
         const auto script = ReadPadBindingsScript();
         constexpr std::string_view action = "AddAction(_ACTION_SPRINT_TOGGLE, EInputTarget_Player, EInputDevice_Analog, ";
@@ -13421,11 +13430,24 @@ bool ArmSwingSprintPoll(bool blocked)
         LOG("[ARMSPRINT] unavailable: native Sprint is not bound to left stick click");
         return false;
     }();
-    if (!leftClickBound) { return cancel(); }
     bool click = false;
     float x = 0, y = 0;
-    if ((dlvr::GetControllerStickClick(dlvr::kLeftHand, click) && click) ||
-        !dlvr::GetControllerStick(dlvr::kLeftHand, x, y) || !(y > 0.65f && std::fabs(x) < 0.65f)) { return cancel(); }
+    const bool clicked = dlvr::GetControllerStickClick(dlvr::kLeftHand, click) && click;
+    // Running into the air: keep the sprint we started, before any hand / stick / tracking gate can end it.
+    if (wasSprinting || air.Active()) {
+        uintptr_t p = 0, w = 0, b = 0;
+        int g = -1;
+        const bool found = dlvr::RoomscaleResolvePlayerWalk(p, w, b, g);
+        bool landed = false;
+        if (air.Step(wasSprinting, found ? dlvr::PlayerAirborne(p) : -1, clicked, GetTickCount64(), landed)) {
+            gesture.Reset();
+            return button.Step(true, false, true, dlvr::ReadNativeSprint(p) != 0, GetTickCount64());
+        }
+        if (landed) { hold.Resume(); }
+    }
+    const bool canSprint = g_vrArmSwingSprint && g_vrSprint && leftClickBound && !clicked &&
+        dlvr::GetControllerStick(dlvr::kLeftHand, x, y) && y > 0.65f && std::fabs(x) < 0.65f;
+    if (!canSprint) { gesture.Reset(); hold.Reset(); button = {}; wasRunning = wasSprinting = false; }   // the jump works without the stick
 
     const ULONGLONG now = GetTickCount64();
     dlvr::ControllerTrackingFrame frame{};
@@ -13461,7 +13483,15 @@ bool ArmSwingSprintPoll(bool blocked)
         input.allowed &= dlvr::GetControllerSqueezeRaw(hand, grip) && grip < 0.35f &&
             dlvr::GetControllerTrigger(hand, trigger) && trigger < 0.15f;
     }
-    const bool wantsSprint = gesture.Update(input);
+    if (g_vrArmSwingJump && jumpGesture.Update(input)) { g_armJumpUntilMs = now + 70; }
+    if (!canSprint) { return false; }
+    const bool swinging = gesture.Update(input);
+    const bool wantsSprint = hold.Step(swinging, input.allowed, input.seconds);
+    if (wasRunning && !swinging) {
+        LOG("[ARMSPRINT] gesture dropped: %s", dlvr::armsprint::ArmSwingReasonName(gesture.Diagnostics().reason));
+    }
+    wasRunning = swinging;
+    wasSprinting = wantsSprint;
     return button.Step(true, false, wantsSprint, sprinting != 0, now);
 }
 }  // namespace
@@ -14352,9 +14382,13 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     static dlvr::PhysicalJumpPulse jumpPulse;
     auto* finalButtons = reinterpret_cast<uint32_t*>(p);
     dlvr::PadJumpBindings jump{};
-    if (dlvr::ClimbingEnable && dlvr::AfwData3Allowed()) {
+    if ((dlvr::ClimbingEnable || g_vrArmSwingJump) && dlvr::AfwData3Allowed()) {
         static const auto configuredJump=ReadPadJumpBindings();
         jump=configuredJump;
+    }
+    // Arm-swing jump: pressed here so everything below treats it like the real button.
+    if (!physicalBlocked && !wheelSteering && !climbOwnsInput && GetTickCount64() < g_armJumpUntilMs) {
+        jump.Press(*finalButtons,p[7]);
     }
     const bool physicalJumpDown=jump.Down(*finalButtons,wheelSteering?128:p[7]);
     {   // trace 20261129_2140 (climbing item 3): the jump press EDGE while climbing owns the input - a pole hold jumps off toward the look
