@@ -170,7 +170,7 @@ float g_cuBothBase[2] = { NAN, NAN };
 uint64_t g_cuBothOrder[2] = {};
 ULONGLONG g_cuCrouchTailUntil = 0;   // after a crouched climb-up: keep the crouch while the standing column over the feet is blocked
 unsigned g_cuLines = 0;              // [CLIMBUP] lines this session (first 200)
-LONG64 g_cuStarts = 0, g_cuDones = 0, g_cuStalls = 0, g_cuNoRoom = 0, g_cuReleased = 0, g_cuFallResets = 0, g_cuNativeFirst = 0;
+LONG64 g_cuStarts = 0, g_cuDones = 0, g_cuStalls = 0, g_cuNoRoom = 0, g_cuReleased = 0, g_cuFallResets = 0;
 struct PendingMantle {
     uintptr_t player=0,full=0,body=0;
     uint64_t epoch=0,request=0;
@@ -2847,15 +2847,7 @@ void ClimbGameTick(void* vis)
                 g_cuBothOrder[i]=hold.order;
             }
             const float twoHandPullM=std::isfinite(g_cuBothBase[i]) ? candidateInput.pullDownM-g_cuBothBase[i] : NAN;
-            // Native-first: try the game's own climb-up animation (awards XP) before our custom motor.
-            if (IsClimbNativeFirst() && candidateInput.targetMatches &&
-                mantle::InFinishPose(candidateInput)) {
-                // Native gesture qualifies - don't start our motor; the game's own jump press
-                // (emitted by the pad filter) will trigger the native climb-up animation.
-                ++g_cuNativeFirst;
-                if (g_cuLines++<200)
-                    LOG("[CLIMBUP] NATIVE FIRST - native gesture qualifies, letting the game handle the climb-up");
-            } else if (!g_cu.active && climbup::ShouldStart(twoHandPullM,candidateInput.headWallDot,haveWall,
+            if (!g_cu.active && climbup::ShouldStart(twoHandPullM,candidateInput.headWallDot,haveWall,
                     g_cuTriedOrder[i]==hold.order)) {
                 for (int k=0;k<2;++k) if (g_logic.hold[k].active) g_cuTriedOrder[k]=g_logic.hold[k].order;
                 const Vec3 into={-hold.wallOut.x,0,-hold.wallOut.z};
@@ -2925,13 +2917,6 @@ void ClimbGameTick(void* vis)
             if (g_cuLines++<200)
                 LOG("[CLIMBUP] LADDER NO ROOM on top (under %.2f m clear over the landing spot) - keep hanging; let go and grab again to retry",
                     climbup::kCrouchRoomM);
-            continue;
-        }
-        // Native-first for ladders too: skip our motor when the native gesture qualifies.
-        if (IsClimbNativeFirst()) {
-            ++g_cuNativeFirst;
-            if (g_cuLines++<200)
-                LOG("[CLIMBUP] LADDER NATIVE FIRST - letting the game handle the ladder climb-up");
             continue;
         }
         ++g_cuStarts;
