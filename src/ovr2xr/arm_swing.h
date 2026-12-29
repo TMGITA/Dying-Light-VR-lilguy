@@ -211,8 +211,10 @@ private:
 };
 
 // Jump: trigger on upward arm velocity, modelled on VRlegs' smooth parkour feel.
-// Hands don't need to reach a specific height - they just need to be low enough to
-// arm, then thrust upward fast enough with both hands together to fire.
+// Hands arm when both dip below chest level, then fire when both thrust upward
+// fast enough together - but only after rising a minimum distance from their
+// lowest point. Standing still with hands at waist won't jump; a deliberate
+// upward thrust is required.
 // Heights are relative to the head, so standing up does nothing.
 class ArmSwingJump {
 public:
@@ -220,18 +222,22 @@ public:
     float kArmBelowHead = 0.20f;
     // Upward velocity each hand must exceed (m/s) for the jump to fire.
     float kUpVelocity = 3.0f;
-    // Time window (seconds) over which vertical velocity is computed.
+    // Each hand must rise at least this far (m) from its lowest point before
+    // velocity can trigger - prevents random walking-arm jitter from firing.
+    float kMinRise = 0.08f;
+    // Time window (seconds) over which vertical velocity is averaged.
     double kVelWindow = 0.10;
     // Cooldown after a jump fires before re-arming is allowed (seconds).
     double kCooldown = 0.40;
     // Max seconds armed without firing before disarming.
     double kMaxArmTime = 1.50;
 
-    void Configure(float armBelowHead, float upVelocity, double velWindow,
-                   double cooldown, double maxArmTime)
+    void Configure(float armBelowHead, float upVelocity, float minRise,
+                   double velWindow, double cooldown, double maxArmTime)
     {
         kArmBelowHead = armBelowHead;
         kUpVelocity = upVelocity;
+        kMinRise = minRise;
         kVelWindow = velWindow;
         kCooldown = cooldown;
         kMaxArmTime = maxArmTime;
@@ -272,16 +278,19 @@ public:
                     hands_[h].prevTime = now;
                     hands_[h].armTime = now;
                     hands_[h].hasPrev = true;
+                    hands_[h].risenFromLow = false;
                 }
             }
             return false;
         }
 
-        // Armed: track the lowest point and compute vertical velocity.
+        // Armed: track the lowest point and whether each hand has risen enough.
         for (int h = 0; h < 2; ++h) {
             hands_[h].lowY = std::min(hands_[h].lowY, y[h]);
+            if (y[h] - hands_[h].lowY >= kMinRise) hands_[h].risenFromLow = true;
         }
 
+        // Compute smoothed vertical velocity over kVelWindow.
         float vel[2] = {0.f, 0.f};
         for (int h = 0; h < 2; ++h) {
             const double dt = now - hands_[h].prevTime;
@@ -299,8 +308,10 @@ public:
             return false;
         }
 
-        // Jump fires when BOTH hands are moving upward fast enough.
-        if (vel[0] > kUpVelocity && vel[1] > kUpVelocity) {
+        // Jump fires when BOTH hands have risen from their low point AND are
+        // moving upward fast enough together.
+        if (hands_[0].risenFromLow && hands_[1].risenFromLow &&
+            vel[0] > kUpVelocity && vel[1] > kUpVelocity) {
             armed_ = false;
             cooldownUntil_ = now + kCooldown;
             return true;
@@ -315,6 +326,7 @@ private:
         double prevTime = 0;
         double armTime = 0;      // when this hand armed
         bool hasPrev = false;
+        bool risenFromLow = false;  // hand has risen at least kMinRise from lowY
     };
 
     bool armed_ = false;

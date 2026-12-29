@@ -1118,14 +1118,18 @@ bool  g_vrArmSwingSprint = false;
 // [DEP: vr_arm_swing_jump] required-for=jump by swinging both arms up (ArmSwingSprintPoll -> g_armJumpUntilMs).
 bool  g_vrArmSwingJump = true;
 ULONGLONG g_armJumpUntilMs = 0;   // the jump button is held down until this tick
+bool  g_armJumpActive = false;    // set while a jump gesture just fired - suppresses melee hits
 // Arm-swing jump thresholds (VRlegs-style velocity-based jump). Configurable in VR Comfort.
 float g_armJumpArmBelowHead = 0.20f;   // hands must start this far below head to arm
 float g_armJumpUpVelocity   = 3.0f;    // upward velocity each hand must exceed (m/s)
+float g_armJumpMinRise      = 0.08f;   // each hand must rise this far from low point (m)
 double g_armJumpVelWindow   = 0.10;    // seconds over which vertical velocity is computed
 double g_armJumpCooldown    = 0.40;    // seconds before re-arming after a jump
 double g_armJumpMaxArmTime  = 1.50;    // max seconds armed without firing before disarming
+// Native-first climbing: try the game's own climb-up animation (awards XP) before
+// falling back to our custom motor. Optional setting - keep our motor as the default.
+bool  g_climbNativeFirst = false;   // when ON, native climb-up is tried first
 bool  g_vrMove = true;
-// Camera/body decoupling: counter-rotate injected movement by head yaw so
 // looking around never curves where the character travels. See the block in
 // dlvr_FilterScePad for the full derivation.
 bool  g_vrDecoupleMove = true;
@@ -1523,6 +1527,9 @@ const Setting kSettings[] = {
     S_FLOAT("vr_arm_jump_up_vel", g_armJumpUpVelocity, 0.5f, 10.0f, "Arm-swing jump: upward velocity required", "VR Comfort",
            "Upward speed each hand must exceed (metres per second) for the jump to fire. "
            "Lower = gentler thrust is enough; higher = more deliberate swing required."),
+    S_FLOAT("vr_arm_jump_min_rise", g_armJumpMinRise, 0.02f, 0.30f, "Arm-swing jump: minimum rise from low point", "VR Comfort",
+           "Each hand must rise at least this far from its lowest point before the jump can fire. "
+           "Higher = more deliberate swing required, less chance of random jumps from arm jitter."),
     S_FLOAT("vr_arm_jump_vel_window", g_armJumpVelWindow, 0.03, 0.30, "Arm-swing jump: velocity time window", "VR Comfort",
            "Seconds over which each hand's upward speed is measured. "
            "Shorter = faster response; longer = smoother, less jitter."),
@@ -1532,6 +1539,10 @@ const Setting kSettings[] = {
     S_FLOAT("vr_arm_jump_max_arm_time", g_armJumpMaxArmTime, 0.30, 3.00, "Arm-swing jump: max arming time", "VR Comfort",
            "Maximum seconds the jump stays armed without firing before disarming. "
            "Prevents the jump from staying armed indefinitely while running."),
+    S_BOOL("vr_climb_native_first", g_climbNativeFirst, "Native climb-up first (XP)", "VR Comfort",
+           "Try the game's own climb-up animation first (awards climbing XP), falling back "
+           "to our custom motor when the native gesture doesn't qualify. OFF = our motor "
+           "always handles climb-ups (no XP, but faster)."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -12166,6 +12177,8 @@ namespace dlvr {
 
 // meleethrow.h: melee_r2_suppress's live value for the throw's refusal (g_meleeR2Suppress is file-local here).
 bool MeleeR2SuppressOn() { return g_meleeR2Suppress; }
+bool IsArmJumpActive() { return g_armJumpActive; }
+bool IsClimbNativeFirst() { return g_climbNativeFirst; }
 
 const Setting* AllSettings(int& count)
 {
@@ -13430,8 +13443,8 @@ bool ArmSwingSprintPoll(bool blocked)
     static dlvr::armsprint::SprintButton button;
     static dlvr::armsprint::SprintHold hold;
     static dlvr::armsprint::ArmSwingJump jumpGesture;
-    jumpGesture.Configure(g_armJumpArmBelowHead, g_armJumpUpVelocity, g_armJumpVelWindow,
-                          g_armJumpCooldown, g_armJumpMaxArmTime);
+    jumpGesture.Configure(g_armJumpArmBelowHead, g_armJumpUpVelocity, g_armJumpMinRise,
+                          g_armJumpVelWindow, g_armJumpCooldown, g_armJumpMaxArmTime);
     static dlvr::armsprint::AirSprint air;
     static bool wasEnabled = false, wasRunning = false, wasSprinting = false;
     const auto cancel = [&] { gesture.Reset(); hold.Reset(); jumpGesture.Reset(); air.Reset(); button = {}; wasRunning = wasSprinting = false; return false; };
@@ -13506,7 +13519,7 @@ bool ArmSwingSprintPoll(bool blocked)
         input.allowed &= dlvr::GetControllerSqueezeRaw(hand, grip) && grip < 0.35f &&
             dlvr::GetControllerTrigger(hand, trigger) && trigger < 0.15f;
     }
-    if (g_vrArmSwingJump && jumpGesture.Update(input)) { g_armJumpUntilMs = now + 150; }
+    if (g_vrArmSwingJump && jumpGesture.Update(input)) { g_armJumpUntilMs = now + 150; g_armJumpActive = true; }
     if (!canSprint) { return false; }
     const bool swinging = gesture.Update(input);
     const bool wantsSprint = hold.Step(swinging, input.allowed, input.seconds);
@@ -14412,6 +14425,8 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     // Arm-swing jump: pressed here so everything below treats it like the real button.
     if (!physicalBlocked && !wheelSteering && !climbOwnsInput && GetTickCount64() < g_armJumpUntilMs) {
         jump.Press(*finalButtons,p[7]);
+    } else if (g_armJumpActive) {
+        g_armJumpActive = false;  // jump press expired, clear the active flag
     }
     const bool physicalJumpDown=jump.Down(*finalButtons,wheelSteering?128:p[7]);
     {   // trace 20261129_2140 (climbing item 3): the jump press EDGE while climbing owns the input - a pole hold jumps off toward the look
