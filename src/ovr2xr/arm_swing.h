@@ -210,70 +210,116 @@ private:
     std::uint64_t began_ = 0;
 };
 
-// Jump: both hands swung upward together, from lower chest to about chest level.
+// Jump: trigger on upward arm velocity, modelled on VRlegs' smooth parkour feel.
+// Hands don't need to reach a specific height - they just need to be low enough to
+// arm, then thrust upward fast enough with both hands together to fire.
 // Heights are relative to the head, so standing up does nothing.
-// Modelled on VRlegs: a gentle swing is enough to jump - no forceful throw required.
-// Thresholds are configurable via vr_arm_jump_* settings.
 class ArmSwingJump {
 public:
-    float kStartBelowHead = 0.35f;  // both hands begin at least this far under the head (lower chest)
-    float kEndBelowHead   = 0.25f;  // and finish no lower than this (upper chest)
-    float kMinRise        = 0.08f;  // metres each hand must travel up (gentle swing)
-    double kMaxSeconds    = 1.00;   // slower than this is a reach, not a swing
+    // Hands must start at least this far below head to arm the jump (chest level).
+    float kArmBelowHead = 0.20f;
+    // Upward velocity each hand must exceed (m/s) for the jump to fire.
+    float kUpVelocity = 3.0f;
+    // Time window (seconds) over which vertical velocity is computed.
+    double kVelWindow = 0.10;
+    // Cooldown after a jump fires before re-arming is allowed (seconds).
+    double kCooldown = 0.40;
+    // Max seconds armed without firing before disarming.
+    double kMaxArmTime = 1.50;
 
-    void Configure(float startBelowHead, float endBelowHead, float minRise, double maxSeconds)
+    void Configure(float armBelowHead, float upVelocity, double velWindow,
+                   double cooldown, double maxArmTime)
     {
-        kStartBelowHead = startBelowHead;
-        kEndBelowHead   = endBelowHead;
-        kMinRise        = minRise;
-        kMaxSeconds     = maxSeconds;
+        kArmBelowHead = armBelowHead;
+        kUpVelocity = upVelocity;
+        kVelWindow = velWindow;
+        kCooldown = cooldown;
+        kMaxArmTime = maxArmTime;
     }
 
     void Reset()
     {
         armed_ = false;
-        reachedUp_ = false;
-        low_[0] = low_[1] = 0;
-        startedAt_ = last_ = 0;
-        generation_ = 0;
+        cooldownUntil_ = 0;
+        hands_[0] = {};
+        hands_[1] = {};
     }
-    // True once per qualifying swing.
+    // True once per qualifying jump.
     bool Update(const ArmSwingInput& in)
     {
         if (!in.allowed || !in.tracked || !std::isfinite(in.seconds)) { Reset(); return false; }
+
+        const double now = in.seconds;
         const float y[2] = { in.hand[0].y - in.head.y, in.hand[1].y - in.head.y };
-        if (!std::isfinite(y[0]) || !std::isfinite(y[1]) || in.seconds < last_ || in.seconds - last_ > .1
-            || in.generation != generation_) { armed_ = false; reachedUp_ = false; }
-        last_ = in.seconds;
-        generation_ = in.generation;
-        if (y[0] < -kStartBelowHead && y[1] < -kStartBelowHead) {
-            // Follow the lowest point; the clock starts when both hands first dip together.
-            low_[0] = std::min(low_[0], y[0]);
-            low_[1] = std::min(low_[1], y[1]);
-            if (!armed_) { startedAt_ = in.seconds; }
-            else if (reachedUp_) { startedAt_ = in.seconds; reachedUp_ = false; }
-            armed_ = true;
+        if (!std::isfinite(y[0]) || !std::isfinite(y[1])) { Reset(); return false; }
+
+        // While in cooldown, wait for both hands to drop below the arming threshold
+        // before re-arming is allowed.
+        if (now < cooldownUntil_) {
+            if (y[0] >= -kArmBelowHead || y[1] >= -kArmBelowHead) {
+                return false;  // still above threshold, keep waiting
+            }
+            cooldownUntil_ = 0;  // hands dropped low enough, cooldown can end
+        }
+
+        if (!armed_) {
+            // Arm when both hands are below the arming threshold.
+            if (y[0] < -kArmBelowHead && y[1] < -kArmBelowHead) {
+                armed_ = true;
+                for (int h = 0; h < 2; ++h) {
+                    hands_[h].lowY = y[h];
+                    hands_[h].prevY = y[h];
+                    hands_[h].prevTime = now;
+                    hands_[h].armTime = now;
+                    hands_[h].hasPrev = true;
+                }
+            }
             return false;
         }
-        if (!armed_) { return false; }
-        if (in.seconds - startedAt_ > kMaxSeconds) { armed_ = false; reachedUp_ = false; return false; }
+
+        // Armed: track the lowest point and compute vertical velocity.
         for (int h = 0; h < 2; ++h) {
-            if (y[h] < -kEndBelowHead || y[h] - low_[h] < kMinRise) {
-                // Remember that both hands reached chest level so a subsequent dip
-                // (e.g. mid-run) renews the jump clock instead of expiring it.
-                if (y[0] > -kEndBelowHead && y[1] > -kEndBelowHead) reachedUp_ = true;
-                return false;
-            }
+            hands_[h].lowY = std::min(hands_[h].lowY, y[h]);
         }
-        armed_ = false; reachedUp_ = false;   // hands must come back down before the next jump
-        return true;
+
+        float vel[2] = {0.f, 0.f};
+        for (int h = 0; h < 2; ++h) {
+            const double dt = now - hands_[h].prevTime;
+            if (dt > 0.0 && dt < 0.5 && hands_[h].hasPrev) {
+                vel[h] = (y[h] - hands_[h].prevY) / float(dt);  // positive = moving up
+            }
+            hands_[h].prevY = y[h];
+            hands_[h].prevTime = now;
+            hands_[h].hasPrev = true;
+        }
+
+        // Max arm time exceeded: disarm without firing.
+        if (now - hands_[0].armTime > kMaxArmTime || now - hands_[1].armTime > kMaxArmTime) {
+            armed_ = false;
+            return false;
+        }
+
+        // Jump fires when BOTH hands are moving upward fast enough.
+        if (vel[0] > kUpVelocity && vel[1] > kUpVelocity) {
+            armed_ = false;
+            cooldownUntil_ = now + kCooldown;
+            return true;
+        }
+
+        return false;
     }
 private:
+    struct HandTrack {
+        float lowY = 0;          // lowest Y since arming
+        float prevY = 0;
+        double prevTime = 0;
+        double armTime = 0;      // when this hand armed
+        bool hasPrev = false;
+    };
+
     bool armed_ = false;
-    bool reachedUp_ = false;  // both hands have reached chest level since arming
-    float low_[2]{};
-    double startedAt_ = 0, last_ = 0;
-    std::uint64_t generation_ = 0;
+    double cooldownUntil_ = 0;
+    HandTrack hands_[2];
 };
 
 // Dying Light's native sprint action is a toggle. Keep each edge visible to

@@ -1118,11 +1118,12 @@ bool  g_vrArmSwingSprint = false;
 // [DEP: vr_arm_swing_jump] required-for=jump by swinging both arms up (ArmSwingSprintPoll -> g_armJumpUntilMs).
 bool  g_vrArmSwingJump = true;
 ULONGLONG g_armJumpUntilMs = 0;   // the jump button is held down until this tick
-// Arm-swing jump thresholds (VRlegs-style gentle swing). Configurable in VR Comfort.
-float g_armJumpStartBelowHead = 0.35f;   // hands must start this far below head (lower chest)
-float g_armJumpEndBelowHead   = 0.25f;   // hands must finish no lower than this below head
-float g_armJumpMinRise        = 0.08f;   // metres each hand must rise from its lowest point
-double g_armJumpMaxSeconds    = 1.00;    // max seconds from first dip to completing the swing
+// Arm-swing jump thresholds (VRlegs-style velocity-based jump). Configurable in VR Comfort.
+float g_armJumpArmBelowHead = 0.20f;   // hands must start this far below head to arm
+float g_armJumpUpVelocity   = 3.0f;    // upward velocity each hand must exceed (m/s)
+double g_armJumpVelWindow   = 0.10;    // seconds over which vertical velocity is computed
+double g_armJumpCooldown    = 0.40;    // seconds before re-arming after a jump
+double g_armJumpMaxArmTime  = 1.50;    // max seconds armed without firing before disarming
 bool  g_vrMove = true;
 // Camera/body decoupling: counter-rotate injected movement by head yaw so
 // looking around never curves where the character travels. See the block in
@@ -1514,20 +1515,23 @@ const Setting kSettings[] = {
            "Follows climbing_enable. Push the left stick forward and pump both arms. Keep the grips and triggers open. "
            "Left stick click still works; keep Sprint bound to that click."),
     S_BOOL("vr_arm_swing_jump", g_vrArmSwingJump, "Arm-swing jump", "VR Comfort",
-           "Swing both arms up together, from below your chest to chest level or higher, to jump. "
-           "Keep the grips and triggers open."),
-    S_FLOAT("vr_arm_jump_start", g_armJumpStartBelowHead, 0.10f, 0.60f, "Arm-swing jump: hand start depth below head", "VR Comfort",
+           "Swing both arms up together quickly to jump. "
+           "Keep the grips and triggers open. Hands must dip low, then thrust up fast."),
+    S_FLOAT("vr_arm_jump_arm_depth", g_armJumpArmBelowHead, 0.05f, 0.60f, "Arm-swing jump: arming depth below head", "VR Comfort",
            "Both hands must begin at least this far under the head to arm the jump. "
-           "Lower = easier to trigger (lower chest area)."),
-    S_FLOAT("vr_arm_jump_end", g_armJumpEndBelowHead, 0.05f, 0.50f, "Arm-swing jump: hand end depth below head", "VR Comfort",
-           "Hands must finish no lower than this below the head. "
-           "Higher = easier to complete (don't need to reach as high)."),
-    S_FLOAT("vr_arm_jump_rise", g_armJumpMinRise, 0.03f, 0.30f, "Arm-swing jump: minimum hand rise", "VR Comfort",
-           "Metres each hand must travel upward from its lowest point. "
-           "Lower = gentler swing is enough to jump."),
-    S_FLOAT("vr_arm_jump_time", g_armJumpMaxSeconds, 0.30, 2.00, "Arm-swing jump: maximum swing time", "VR Comfort",
-           "Seconds from first dip to completing the swing. "
-           "Higher = more time for a slow, gentle swing."),
+           "Lower = easier to arm when looking up or reaching forward."),
+    S_FLOAT("vr_arm_jump_up_vel", g_armJumpUpVelocity, 0.5f, 10.0f, "Arm-swing jump: upward velocity required", "VR Comfort",
+           "Upward speed each hand must exceed (metres per second) for the jump to fire. "
+           "Lower = gentler thrust is enough; higher = more deliberate swing required."),
+    S_FLOAT("vr_arm_jump_vel_window", g_armJumpVelWindow, 0.03, 0.30, "Arm-swing jump: velocity time window", "VR Comfort",
+           "Seconds over which each hand's upward speed is measured. "
+           "Shorter = faster response; longer = smoother, less jitter."),
+    S_FLOAT("vr_arm_jump_cooldown", g_armJumpCooldown, 0.10, 2.00, "Arm-swing jump: cooldown after firing", "VR Comfort",
+           "Seconds before the jump can re-arm after it fires. "
+           "Prevents double-triggering from a single arm motion."),
+    S_FLOAT("vr_arm_jump_max_arm_time", g_armJumpMaxArmTime, 0.30, 3.00, "Arm-swing jump: max arming time", "VR Comfort",
+           "Maximum seconds the jump stays armed without firing before disarming. "
+           "Prevents the jump from staying armed indefinitely while running."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -13426,7 +13430,8 @@ bool ArmSwingSprintPoll(bool blocked)
     static dlvr::armsprint::SprintButton button;
     static dlvr::armsprint::SprintHold hold;
     static dlvr::armsprint::ArmSwingJump jumpGesture;
-    jumpGesture.Configure(g_armJumpStartBelowHead, g_armJumpEndBelowHead, g_armJumpMinRise, g_armJumpMaxSeconds);
+    jumpGesture.Configure(g_armJumpArmBelowHead, g_armJumpUpVelocity, g_armJumpVelWindow,
+                          g_armJumpCooldown, g_armJumpMaxArmTime);
     static dlvr::armsprint::AirSprint air;
     static bool wasEnabled = false, wasRunning = false, wasSprinting = false;
     const auto cancel = [&] { gesture.Reset(); hold.Reset(); jumpGesture.Reset(); air.Reset(); button = {}; wasRunning = wasSprinting = false; return false; };
