@@ -2973,22 +2973,25 @@ void DriverFrame(void* self)
     // the flight after a climbing launch - a pull / push / launch stroke reads as a swing (PO1: swings #3-#11 reached the hit). Same latch
     // as the grabs: a swing that overlapped it stays off to its END. COST: ClimbOwnsArms (two interlocked + two plain loads).
     const bool climbing = ClimbOwnsArms();
+    const bool armJumping = IsArmJumpActive();
     {
         static bool s_climbSaid = false;   // one line per swing refused while climbing owns the arms
         static long s_nClimb = 0;
-        if (climbing && !s_climbSaid && (st.fired || st.state == swing::State::Active)) {
+        if ((climbing || armJumping) && !s_climbSaid && (st.fired || st.state == swing::State::Active)) {
             s_climbSaid = true;
             ++s_nClimb;
             // [PROBE: SWING] gate=melee_swing_mode  site=HEADSET  log-only=no
-            LOG("swing: [SWING] SUPPRESSED #%ld - climbing owns the arms (a hold, a pull-up or a climbing launch's flight): %s - the hit (B1) "
-                "is not called", s_nClimb, st.fired ? "this FIRE" : "the swing already in progress");
+            LOG("swing: [SWING] SUPPRESSED #%ld - %s owns the arms: %s - the hit (B1) "
+                "is not called", s_nClimb,
+                armJumping ? "arm-swing jump" : "climbing (a hold, a pull-up or a climbing launch's flight)",
+                st.fired ? "this FIRE" : "the swing already in progress");
         }
         if (st.ended || st.fired) {
-            if (!(climbing && st.fired)) { s_climbSaid = false; }   // re-arm per swing
+            if (!((climbing || armJumping) && st.fired)) { s_climbSaid = false; }   // re-arm per swing
         }
     }
     // trace 20261221_1150: the OWNER hand's body grab (bodygrab's numbering: 1 right, 0 left - as meleethrow.cpp uses it).
-    const bool grabbing = BodyGrabHandActive(g_swingLeft ? 0 : 1) || BreakoutMeleeGateClosed() || carrying || climbing;
+    const bool grabbing = BodyGrabHandActive(g_swingLeft ? 0 : 1) || BreakoutMeleeGateClosed() || carrying || climbing || armJumping;
     // A swing under way while either grab was on keeps its hit off to its END (swing_logic.h HoldLatch; Jay 2026-10-27: a thrown
     // body dismembered on release, "gate the grab too") - the throw / shove still moving after the release is not a new swing.
     // COST: a few compares.

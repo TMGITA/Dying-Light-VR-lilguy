@@ -31,6 +31,8 @@ unsigned ClimbLegacyGripMask();
 // static name of the caller, named on the next "[CLIMB] gate: cancelled" line (nullptr = not named).
 void ClimbCancel(const char* why = nullptr);
 bool ClimbOwnsArms(); // a hold / handover / mantle / running pull-up / climbing flight (trace 20261204_1740) - swing.cpp's hit gate
+bool IsArmJumpActive(); // true while an arm-swing jump just fired - suppresses melee hits
+bool IsClimbNativeFirst(); // native climb-up first (XP) setting
 // trace 20261128_1430 B3: the active hold's head . into-the-wall (1 = facing the wall), published each climbing tick while a hold is
 // active; NaN when no hold / no wall direction / no head. Any thread (interlocked).
 float ClimbHeadIntoWallDot();
