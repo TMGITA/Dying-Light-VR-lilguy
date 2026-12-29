@@ -1,7 +1,7 @@
-CHANGES MADE WITH THE FORK:	
+CHANGES MADE WITH THE FORK:
 -tweaked motion controlled running to make it more consistent	
--jumping while running with motion controls now retains running speed even when not swinging arms (press left stick mid-air to cancel)	
--you can now jump by swinging both arms up	
+-jumping while running with motion controls now retains running speed even when not swinging arms (press left stick mid-air to cancel)
+-you can now jump by swinging both arms up
 
 
 
