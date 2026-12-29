@@ -8,6 +8,7 @@
 #include <cstdint>
 
 namespace dlvr {
+bool IsClimbAttachedHands();
 namespace climbing {
 
 struct Vec3 { float x = 0, y = 0, z = 0; };
@@ -42,8 +43,8 @@ struct Config {
     // (the game accepted 62 mantles with the feet 0.39-0.73 m out, RUN CL3-CL7).
     float swingDipMaxM = 0.35f, swingClearM = 0.55f;
     float maxFrontUp = 0.35f, minTopUp = 0.75f;
-    float maxStretchM = 0.65f;
-    float maxVerticalStretchM = 0.95f;
+    float maxStretchM = 1.0f;
+    float maxVerticalStretchM = 1.5f;
     float maxPoseAgeS = 0.10f, maxDtS = 0.10f;
     float maxHandSpeedMps = 12.0f, maxHandStepM = 0.35f;
     // 2026-11-27 (trace 20261127_1545, Jay "Yes, build all three"): 2.0 -> 4.0. RUN CL5: strong pulls (0.88-0.94 m) rose only
@@ -183,6 +184,7 @@ struct Hold {
     Vec3 swingDir{}; bool swingDirSet = false, swingActive = false; float swingSpentM = 0;
     float dipSpentM = 0; // trace 20261127_1630: downward motion spent getting under a lip
     int speedSkips = 0;  // trace 20261127_1740: consecutive samples skipped for the hand-speed term alone
+    int stretchSkips = 0;  // consecutive samples skipped for the stretch term alone (reaching up for ledges)
     uint64_t skippedSequence = 0;
     Vec3 skipPos{}; int64_t skipTimeNs = 0; // trace 20261127_1750: the previous sample of a jump chain
     // trace 20261128_1350 T2: the hand's world position at the last accepted sample (and at the grab), and the world shift every settled
@@ -454,6 +456,7 @@ inline Out Step(State& s, const Frame& f, const Config& c = Config{})
     const bool wasActive = s.hold[0].active || s.hold[1].active;
     const int oldOwner = s.activeHand;
     ReleaseReason global = ReleaseReason::None;
+    const bool attachedHands = dlvr::IsClimbAttachedHands();
     if (!ValidConfig(c) || !std::isfinite(f.nowS) || !std::isfinite(f.dtS) || f.dtS <= 0 || f.dtS > c.maxDtS ||
         !std::isfinite(f.trackingToWorldYaw) || !f.playerGeneration ||
         (s.initialized && f.nowS < s.lastNowS)) global = ReleaseReason::InvalidFrame;
@@ -549,6 +552,10 @@ inline Out Step(State& s, const Frame& f, const Config& c = Config{})
             if (!f.climbUp && !f.poleSlide && Length(separation)>c.maxStretchM+bodySwing) {
                 if (jumping) {
                     out.stretchHeld[i] = Length(separation);   // T2: held - the jump test below decides (re-base, skip or release)
+                } else if (attachedHands || hold.stretchSkips < 3) {
+                    // Hands pinned to surface - reaching doesn't break grip.
+                    // The drift IS the body movement; keep tracking.
+                    hold.stretchSkips = 0;
                 } else {
                     out.stretch[i] = { Length(Vec3{separation.x,0,separation.z}), separation.y, c.maxStretchM+bodySwing,
                         Length(hold.grabOffset)*offsetLeft };
@@ -562,6 +569,7 @@ inline Out Step(State& s, const Frame& f, const Config& c = Config{})
                     Release(s,out,i,ReleaseReason::Stretch,true); continue;
                 }
             }
+            hold.stretchSkips = 0;   // hand back within stretch limit
             if (h.poseSequence == hold.poseSequence) continue; // No repeated motion at a faster physics tick rate.
             if (hold.speedSkips > 0 && h.poseSequence == hold.skippedSequence) continue; // The same skipped sample again: not counted twice.
             const double sampleDt = h.poseTimeNs > hold.poseTimeNs ?
@@ -616,13 +624,13 @@ inline Out Step(State& s, const Frame& f, const Config& c = Config{})
                 const float inv = static_cast<float>(1.0/sampleDt);
                 // trace 20261127_2100 W1: the DRIVE velocity - y clamped to <= 0, the motor's lifted-hand rule (:427) - so an arm thrown
                 // up to reach for the next hold (RUN CL16: 7 of 8 "push-offs") never becomes the launch.
-                const Vec3 v = { (delta[i].x*cy0+delta[i].z*sy0)*inv, std::fmin(delta[i].y,0.0f)*inv, (-delta[i].x*sy0+delta[i].z*cy0)*inv };
+                const Vec3 v = { (delta[i].x*cy0+delta[i].z*sy0)*inv, attachedHands ? delta[i].y : std::fmin(delta[i].y,0.0f), (-delta[i].x*sy0+delta[i].z*cy0)*inv };
                 if (Finite(v) && (h.sampledAtS-hold.peakAtS > c.launchWindowS || Length(v) > Length(hold.peakVel))) {
                     hold.peakVel = v; hold.peakAtS = h.sampledAtS;
                 }
             }
             // Lifting a controller to reach again must never drive the body down.
-            delta[i].y=std::fmin(delta[i].y,0.0f);
+            delta[i].y = attachedHands ? delta[i].y : std::fmin(delta[i].y, 0.0f);
             hold.lastWorld = h.worldPos;   // trace 20261128_1350 T2
             hold.lastTracking = h.trackingPos;
             hold.poseSequence = h.poseSequence;

@@ -1133,6 +1133,9 @@ bool  g_vrDecoupleMove = true;
 // Max counter-rotation in degrees. A compromise, not a preference: the game
 // drops sprint when the stick stops reading near-forward. See CLAUDE.md.
 float g_vrDecoupleMaxDeg = 30.0f;
+// Climb: hands pinned to the gripped surface - moving them moves your body.
+// When OFF, hands can drift from the grip point within stretch limits.
+bool  g_climbAttachedHands = true;
 // Auto-install the aim hook in OBSERVE-ONLY mode (AimHookOverride stays off),
 // so the game's own unmodified ComputeShootDir output is logged without
 // needing the overlay mid-test. For the grapple-hook aim investigation.
@@ -1536,6 +1539,9 @@ const Setting kSettings[] = {
     S_FLOAT("vr_arm_jump_max_arm_time", g_armJumpMaxArmTime, 0.30, 3.00, "Arm-swing jump: max arming time", "VR Comfort",
            "Maximum seconds the jump stays armed without firing before disarming. "
            "Prevents the jump from staying armed indefinitely while running."),
+    S_BOOL("vr_climb_attached_hands", g_climbAttachedHands, "Climb: hands attached to surface", "VR Comfort",
+           "When ON, your hands stay pinned to the gripped surface and moving them moves your body. "
+           "When OFF, hands can drift from the grip point within stretch limits and only downward pulls move you."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -12171,6 +12177,7 @@ namespace dlvr {
 // meleethrow.h: melee_r2_suppress's live value for the throw's refusal (g_meleeR2Suppress is file-local here).
 bool MeleeR2SuppressOn() { return g_meleeR2Suppress; }
 bool IsArmJumpActive() { return g_armJumpActive; }
+bool IsClimbAttachedHands() { return g_climbAttachedHands; }
 
 const Setting* AllSettings(int& count)
 {
