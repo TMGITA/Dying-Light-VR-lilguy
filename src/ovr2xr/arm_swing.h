@@ -210,18 +210,33 @@ private:
     std::uint64_t began_ = 0;
 };
 
-// Jump: both hands swung upward together, from about rib level to chin level.
+// Jump: both hands swung upward together, from lower chest to about chest level.
 // Heights are relative to the head, so standing up does nothing.
-// Modelled on VRlegs: a gentle swing from the ribs to the bottom of the chin is
-// enough to jump - no forceful throw required.
+// Modelled on VRlegs: a gentle swing is enough to jump - no forceful throw required.
+// Thresholds are configurable via vr_arm_jump_* settings.
 class ArmSwingJump {
 public:
-    static constexpr float kStartBelowHead = 0.25f;  // both hands begin at least this far under the head (rib level)
-    static constexpr float kEndBelowHead   = 0.15f;  // and finish no lower than this (chin level)
-    static constexpr float kMinRise        = 0.10f;  // metres each hand must travel up (gentle swing)
-    static constexpr double kMaxSeconds    = 0.80;   // slower than this is a reach, not a swing
+    float kStartBelowHead = 0.35f;  // both hands begin at least this far under the head (lower chest)
+    float kEndBelowHead   = 0.25f;  // and finish no lower than this (upper chest)
+    float kMinRise        = 0.08f;  // metres each hand must travel up (gentle swing)
+    double kMaxSeconds    = 1.00;   // slower than this is a reach, not a swing
 
-    void Reset() { *this = {}; }
+    void Configure(float startBelowHead, float endBelowHead, float minRise, double maxSeconds)
+    {
+        kStartBelowHead = startBelowHead;
+        kEndBelowHead   = endBelowHead;
+        kMinRise        = minRise;
+        kMaxSeconds     = maxSeconds;
+    }
+
+    void Reset()
+    {
+        armed_ = false;
+        reachedUp_ = false;
+        low_[0] = low_[1] = 0;
+        startedAt_ = last_ = 0;
+        generation_ = 0;
+    }
     // True once per qualifying swing.
     bool Update(const ArmSwingInput& in)
     {
@@ -244,7 +259,7 @@ public:
         if (in.seconds - startedAt_ > kMaxSeconds) { armed_ = false; reachedUp_ = false; return false; }
         for (int h = 0; h < 2; ++h) {
             if (y[h] < -kEndBelowHead || y[h] - low_[h] < kMinRise) {
-                // Remember that both hands reached chin level so a subsequent dip
+                // Remember that both hands reached chest level so a subsequent dip
                 // (e.g. mid-run) renews the jump clock instead of expiring it.
                 if (y[0] > -kEndBelowHead && y[1] > -kEndBelowHead) reachedUp_ = true;
                 return false;
@@ -255,7 +270,7 @@ public:
     }
 private:
     bool armed_ = false;
-    bool reachedUp_ = false;  // both hands have reached chin level since arming
+    bool reachedUp_ = false;  // both hands have reached chest level since arming
     float low_[2]{};
     double startedAt_ = 0, last_ = 0;
     std::uint64_t generation_ = 0;
