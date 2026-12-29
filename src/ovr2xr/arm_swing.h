@@ -144,7 +144,7 @@ public:
                 else if(shortest<longest*.25f) reason=ArmSwingReason::Unbalanced;
                 else if(spanHigh-spanLow<.008f) reason=ArmSwingReason::RigidMotion;
                 diagnostic.reason=reason;
-                if(reason==ArmSwingReason::Stroke) { ++strokes;lastQualified=in.seconds;if(strokes>=2) active=true; }
+                if(reason==ArmSwingReason::Stroke) { ++strokes;lastQualified=in.seconds;if(strokes>=1) active=true; }
                 else { strokes=0;if(longest<.04f) active=false; }
                 Start(Subtract(velocity[0],velocity[1]),in.seconds);
             } else if(duration>.85) {

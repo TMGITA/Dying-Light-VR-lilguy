@@ -1126,9 +1126,6 @@ float g_armJumpMinRise      = 0.08f;   // each hand must rise this far from low 
 double g_armJumpVelWindow   = 0.10;    // seconds over which vertical velocity is computed
 double g_armJumpCooldown    = 0.40;    // seconds before re-arming after a jump
 double g_armJumpMaxArmTime  = 1.50;    // max seconds armed without firing before disarming
-// Native-first climbing: try the game's own climb-up animation (awards XP) before
-// falling back to our custom motor. Optional setting - keep our motor as the default.
-bool  g_climbNativeFirst = false;   // when ON, native climb-up is tried first
 bool  g_vrMove = true;
 // looking around never curves where the character travels. See the block in
 // dlvr_FilterScePad for the full derivation.
@@ -1539,10 +1536,6 @@ const Setting kSettings[] = {
     S_FLOAT("vr_arm_jump_max_arm_time", g_armJumpMaxArmTime, 0.30, 3.00, "Arm-swing jump: max arming time", "VR Comfort",
            "Maximum seconds the jump stays armed without firing before disarming. "
            "Prevents the jump from staying armed indefinitely while running."),
-    S_BOOL("vr_climb_native_first", g_climbNativeFirst, "Native climb-up first (XP)", "VR Comfort",
-           "Try the game's own climb-up animation first (awards climbing XP), falling back "
-           "to our custom motor when the native gesture doesn't qualify. OFF = our motor "
-           "always handles climb-ups (no XP, but faster)."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -12178,7 +12171,6 @@ namespace dlvr {
 // meleethrow.h: melee_r2_suppress's live value for the throw's refusal (g_meleeR2Suppress is file-local here).
 bool MeleeR2SuppressOn() { return g_meleeR2Suppress; }
 bool IsArmJumpActive() { return g_armJumpActive; }
-bool IsClimbNativeFirst() { return g_climbNativeFirst; }
 
 const Setting* AllSettings(int& count)
 {
