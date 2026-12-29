@@ -210,14 +210,16 @@ private:
     std::uint64_t began_ = 0;
 };
 
-// Jump: both hands swung upward together, from below the chest to about shoulder
-// height or higher. Heights are relative to the head, so standing up does nothing.
+// Jump: both hands swung upward together, from about rib level to chin level.
+// Heights are relative to the head, so standing up does nothing.
+// Modelled on VRlegs: a gentle swing from the ribs to the bottom of the chin is
+// enough to jump - no forceful throw required.
 class ArmSwingJump {
 public:
-    static constexpr float kStartBelowHead = 0.30f;  // both hands begin at least this far under the head
-    static constexpr float kEndBelowHead   = 0.30f;  // and finish no lower than this
-    static constexpr float kMinRise        = 0.25f;  // metres each hand must travel up
-    static constexpr double kMaxSeconds    = 0.60;   // slower than this is a reach, not a swing
+    static constexpr float kStartBelowHead = 0.25f;  // both hands begin at least this far under the head (rib level)
+    static constexpr float kEndBelowHead   = 0.15f;  // and finish no lower than this (chin level)
+    static constexpr float kMinRise        = 0.10f;  // metres each hand must travel up (gentle swing)
+    static constexpr double kMaxSeconds    = 0.80;   // slower than this is a reach, not a swing
 
     void Reset() { *this = {}; }
     // True once per qualifying swing.
@@ -226,27 +228,34 @@ public:
         if (!in.allowed || !in.tracked || !std::isfinite(in.seconds)) { Reset(); return false; }
         const float y[2] = { in.hand[0].y - in.head.y, in.hand[1].y - in.head.y };
         if (!std::isfinite(y[0]) || !std::isfinite(y[1]) || in.seconds < last_ || in.seconds - last_ > .1
-            || in.generation != generation_) { armed_ = false; }
+            || in.generation != generation_) { armed_ = false; reachedUp_ = false; }
         last_ = in.seconds;
         generation_ = in.generation;
         if (y[0] < -kStartBelowHead && y[1] < -kStartBelowHead) {
             // Follow the lowest point; the clock starts when both hands first dip together.
-            low_[0] = armed_ ? std::min(low_[0], y[0]) : y[0];
-            low_[1] = armed_ ? std::min(low_[1], y[1]) : y[1];
+            low_[0] = std::min(low_[0], y[0]);
+            low_[1] = std::min(low_[1], y[1]);
             if (!armed_) { startedAt_ = in.seconds; }
+            else if (reachedUp_) { startedAt_ = in.seconds; reachedUp_ = false; }
             armed_ = true;
             return false;
         }
         if (!armed_) { return false; }
-        if (in.seconds - startedAt_ > kMaxSeconds) { armed_ = false; return false; }
+        if (in.seconds - startedAt_ > kMaxSeconds) { armed_ = false; reachedUp_ = false; return false; }
         for (int h = 0; h < 2; ++h) {
-            if (y[h] < -kEndBelowHead || y[h] - low_[h] < kMinRise) { return false; }
+            if (y[h] < -kEndBelowHead || y[h] - low_[h] < kMinRise) {
+                // Remember that both hands reached chin level so a subsequent dip
+                // (e.g. mid-run) renews the jump clock instead of expiring it.
+                if (y[0] > -kEndBelowHead && y[1] > -kEndBelowHead) reachedUp_ = true;
+                return false;
+            }
         }
-        armed_ = false;   // hands must come back down before the next jump
+        armed_ = false; reachedUp_ = false;   // hands must come back down before the next jump
         return true;
     }
 private:
     bool armed_ = false;
+    bool reachedUp_ = false;  // both hands have reached chin level since arming
     float low_[2]{};
     double startedAt_ = 0, last_ = 0;
     std::uint64_t generation_ = 0;
