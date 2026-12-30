@@ -2849,40 +2849,12 @@ void ClimbGameTick(void* vis)
                 g_cuBothOrder[i]=hold.order;
             }
             const float twoHandPullM=std::isfinite(g_cuBothBase[i]) ? candidateInput.pullDownM-g_cuBothBase[i] : NAN;
-            // Native-first: try the game's own climb-up animation (awards XP) before our custom motor.
-            if (ClimbNativeFirst() && candidateInput.targetMatches &&
-                mantle::InFinishPose(candidateInput)) {
-                // Native gesture qualifies - don't start our motor; let the game's
-                // own jump press trigger the native climb-up animation (awards XP).
-                ++g_cuNativeFirst;
-                if (g_cuLines++<200)
-                    LOG("[CLIMBUP] NATIVE FIRST - native gesture qualifies, letting the game handle the climb-up");
-            } else if (!g_cu.active && climbup::ShouldStart(twoHandPullM,candidateInput.headWallDot,haveWall,
-                    g_cuTriedOrder[i]==hold.order)) {
-                for (int k=0;k<2;++k) if (g_logic.hold[k].active) g_cuTriedOrder[k]=g_logic.hold[k].order;
-                const Vec3 into={-hold.wallOut.x,0,-hold.wallOut.z};
-                auto cast=[local](Vec3 a,Vec3 b,RayHit& hit){ return Cast(local,a,b,hit); };
-                const climbup::Room room=climbup::RoomOnTop(out.anchor[i],into,cast);
-                if (room==climbup::Room::None) {
-                    g_cuNoRoomOrder=hold.order;
-                    ++g_cuNoRoom;
-                    if (g_cuLines++<200)
-                        LOG("[CLIMBUP] NO ROOM on top (under %.2f m clear over the landing spot) - keep hanging; let go and grab again to retry",
-                            climbup::kCrouchRoomM);
-                } else {
-                    ++g_cuStarts;
-                    const Vec3 feet={bodyPosition.x,bodyPosition.y-climbup::kFeetBelowCentreM,bodyPosition.z};
-                    climbup::Start(g_cu,out.anchor[i],into,room==climbup::Room::Crouch,now);
-                    g_cu.speedMps=climbup::LiftSpeed(g_cu,feet,bodyPosition);
-                    g_cuInput=candidateInput;
-                }
-            }
+            const bool finishes=candidateInput.targetMatches && mantle::InFinishPose(candidateInput);
+            const bool previousFinishes=mantleInput.targetMatches && mantle::InFinishPose(mantleInput);
+            if (mantleInput.hand>=0 && ((!finishes && previousFinishes) ||
+                (finishes==previousFinishes && candidateInput.pullDownM<=mantleInput.pullDownM))) continue;
+            mantleInput=candidateInput;
         }
-        const bool finishes=candidateInput.targetMatches && mantle::InFinishPose(candidateInput);
-        const bool previousFinishes=mantleInput.targetMatches && mantle::InFinishPose(mantleInput);
-        if (mantleInput.hand>=0 && ((!finishes && previousFinishes) ||
-            (finishes==previousFinishes && candidateInput.pullDownM<=mantleInput.pullDownM))) continue;
-        mantleInput=candidateInput;
     }
     mantleInput.enabled=ClimbingEnable;
     mantleInput.allowed=frame.allowed && g_transfer.hand<0 && !mismatch;
@@ -2892,6 +2864,44 @@ void ClimbGameTick(void* vis)
     mantleInput.allGripsOpen=frame.hand[0].tracked && frame.hand[1].tracked &&
         frame.hand[0].squeeze<=Config{}.gripOff && frame.hand[1].squeeze<=Config{}.gripOff;
     if (!out.heldMask) mantleInput.tracked=frame.hand[0].tracked && frame.hand[1].tracked;
+    // Step the mantle gate with the complete input BEFORE starting our custom motor.
+    // This lets the native gesture qualify first (awards XP, vanilla timings).
+    const bool gateFired = g_mantleGate.Step(mantleInput);
+    const bool gestureWallHold = mantleInput.hand >= 0 && g_logic.hold[mantleInput.hand].active &&
+        Length(g_logic.hold[mantleInput.hand].wallOut) > 0.5f;
+    // If native gesture qualifies, let the game handle it - don't start our motor.
+    if (gateFired && mantleInput.hand >= 0 && !g_cu.active &&
+        climbup::OldGestureMayRequest(gestureWallHold)) {
+        StartMantle(native, frame, out, mantleInput, cancellation, now);
+        return;
+    }
+    // Start our custom motor only if the native gesture didn't qualify.
+    if (!g_cu.active && mantleInput.hand >= 0) {
+        const Hold& hold = g_logic.hold[mantleInput.hand];
+        const bool haveWall = Length(hold.wallOut) > 0.5f;
+        const float twoHandPullM = std::isfinite(g_cuBothBase[mantleInput.hand]) ?
+            mantleInput.pullDownM - g_cuBothBase[mantleInput.hand] : NAN;
+        if (climbup::ShouldStart(twoHandPullM, mantleInput.headWallDot, haveWall,
+                g_cuTriedOrder[mantleInput.hand] == hold.order)) {
+            for (int k=0;k<2;++k) if (g_logic.hold[k].active) g_cuTriedOrder[k]=g_logic.hold[k].order;
+            const Vec3 into={-hold.wallOut.x,0,-hold.wallOut.z};
+            auto cast=[local](Vec3 a,Vec3 b,RayHit& hit){ return Cast(local,a,b,hit); };
+            const climbup::Room room=climbup::RoomOnTop(out.anchor[mantleInput.hand],into,cast);
+            if (room==climbup::Room::None) {
+                g_cuNoRoomOrder=hold.order;
+                ++g_cuNoRoom;
+                if (g_cuLines++<200)
+                    LOG("[CLIMBUP] NO ROOM on top (under %.2f m clear over the landing spot) - keep hanging; let go and grab again to retry",
+                        climbup::kCrouchRoomM);
+            } else {
+                ++g_cuStarts;
+                const Vec3 feet={bodyPosition.x,bodyPosition.y-climbup::kFeetBelowCentreM,bodyPosition.z};
+                climbup::Start(g_cu,out.anchor[mantleInput.hand],into,room==climbup::Room::Crouch,now);
+                g_cu.speedMps=climbup::LiftSpeed(g_cu,feet,bodyPosition);
+                g_cuInput=mantleInput;
+            }
+        }
+    }
     // [PROBE: CLIMBUP] gate=climbing_enable  site=HEADSET  log-only=no
     // trace 20261129_1945 E3: the climb-up, each tick while it runs. Done = the holds end without a launch, the body stands on the top
     // (gravity comes back with no motor step); Stall = the jump-press fallback (Jay: "Keep the jump press climb-up as a fallback for the
@@ -2989,18 +2999,8 @@ void ClimbGameTick(void* vis)
     }
     // trace 20261129_1945 (2c E3): the gate is not stepped while a climb-up runs - firing would disarm it (Requested) and the old gesture
     // could not request after a kept-holding stall. Skipped ticks only reset its dwell (a gap, mantle_logic.h Step), never its arming.
-    const bool gateFired=g_cu.active ? false : g_mantleGate.Step(mantleInput);
-    // trace 20261129_1945 (2c E2): a hold already told "no room on top" keeps hanging (no request); no request while a climb-up runs.
     const bool noRoomHold=mantleInput.hand>=0 && g_logic.hold[mantleInput.hand].active &&
         g_cuNoRoomOrder==g_logic.hold[mantleInput.hand].order;
-    // trace 20261129_2010 G2 (item 2f): on a hold with a wall direction our climb-up owns the climb - the gesture's request is withheld
-    // (the stall fallback still sends it).
-    const bool gestureWallHold=mantleInput.hand>=0 && g_logic.hold[mantleInput.hand].active &&
-        Length(g_logic.hold[mantleInput.hand].wallOut)>0.5f;
-    if (gateFired && mantleInput.hand>=0 && !g_cu.active && !noRoomHold && climbup::OldGestureMayRequest(gestureWallHold)) {
-        StartMantle(native,frame,out,mantleInput,cancellation,now);
-        return;
-    }
     Publish(out,native,commandReceipt,cancellation,out.activeHand>=0?frame.hand[out.activeHand].poseSequence:0);
     if (g_transfer.hand>=0 && frame.hand[g_transfer.hand].transferredPress &&
         g_logic.consumedTransfer[g_transfer.hand]>=g_transfer.press) {
