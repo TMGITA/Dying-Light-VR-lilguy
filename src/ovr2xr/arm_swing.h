@@ -231,9 +231,15 @@ public:
     double kCooldown = 0.40;
     // Max seconds armed without firing before disarming.
     double kMaxArmTime = 1.50;
+    // Input buffer window (seconds). When armed and hands start moving up,
+    // the buffer remembers the peak velocity. If both hands then rise from
+    // low AND peak velocity exceeded kUpVelocity within this window, the
+    // jump fires. 0 = no buffer (default OFF).
+    double kJumpBufferSeconds = 0.00;
 
     void Configure(float armBelowHead, float upVelocity, float minRise,
-                   double velWindow, double cooldown, double maxArmTime)
+                   double velWindow, double cooldown, double maxArmTime,
+                   double jumpBufferSeconds = 0.00)
     {
         kArmBelowHead = armBelowHead;
         kUpVelocity = upVelocity;
@@ -241,6 +247,7 @@ public:
         kVelWindow = velWindow;
         kCooldown = cooldown;
         kMaxArmTime = maxArmTime;
+        kJumpBufferSeconds = jumpBufferSeconds;
     }
 
     void Reset()
@@ -279,6 +286,7 @@ public:
                     hands_[h].armTime = now;
                     hands_[h].hasPrev = true;
                     hands_[h].risenFromLow = false;
+                    hands_[h].peakVel = 0;
                 }
             }
             return false;
@@ -300,6 +308,8 @@ public:
             hands_[h].prevY = y[h];
             hands_[h].prevTime = now;
             hands_[h].hasPrev = true;
+            // Track peak upward velocity since arming (for jump buffer).
+            if (vel[h] > hands_[h].peakVel) hands_[h].peakVel = vel[h];
         }
 
         // Max arm time exceeded: disarm without firing.
@@ -308,10 +318,17 @@ public:
             return false;
         }
 
-        // Jump fires when BOTH hands have risen from their low point AND are
-        // moving upward fast enough together.
+        // Jump fires when both hands have risen from their low point AND are
+        // moving upward fast enough. With a buffer (> 0), peak velocity within
+        // the buffer window since arming also qualifies.
+        bool velocityNow = (vel[0] > kUpVelocity && vel[1] > kUpVelocity);
+        bool velocityPeak = (kJumpBufferSeconds > 0.0 &&
+            hands_[0].peakVel > kUpVelocity && hands_[1].peakVel > kUpVelocity &&
+            (now - hands_[0].armTime <= kJumpBufferSeconds ||
+             now - hands_[1].armTime <= kJumpBufferSeconds));
+
         if (hands_[0].risenFromLow && hands_[1].risenFromLow &&
-            vel[0] > kUpVelocity && vel[1] > kUpVelocity) {
+            (velocityNow || velocityPeak)) {
             armed_ = false;
             cooldownUntil_ = now + kCooldown;
             return true;
@@ -327,6 +344,7 @@ private:
         double armTime = 0;      // when this hand armed
         bool hasPrev = false;
         bool risenFromLow = false;  // hand has risen at least kMinRise from lowY
+        float peakVel = 0;       // max upward velocity since arming
     };
 
     bool armed_ = false;

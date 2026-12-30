@@ -15,14 +15,22 @@ namespace dlvr {
 namespace climbing {
 namespace climbup {
 
-constexpr float kOverLipFeetM = 0.05f;      // the feet this far above the lip = over it (the lift turns in)
-constexpr float kOnTopInM = 0.45f;          // the body centre this far past the lip line = on the top (walk radius 0.40 + 0.05)
+// Flexible motor mode: when ON, allows entering gaps smaller than the player's
+// hitbox that are still accessible in vanilla, with diagonal/arc movement instead
+// of straight-up-then-straight-in. Default ON.
+bool g_flexibleMotor = true;
+
+// Constants that adapt based on flexible motor mode.
+// Default values are the original (rigid) motor values.
+// Call SetFlexibleMotor() to switch modes.
+float kOverLipFeetM = 0.05f;      // the feet this far above the lip = over it (the lift turns in)
+float kOnTopInM = 0.45f;          // the body centre this far past the lip line = on the top (walk radius 0.40 + 0.05)
 constexpr float kStallMinM = 0.02f;         // less progress than this ...
 constexpr uint64_t kStallMs = 400;          // ... for this long while the motor is commanded = a stall
 constexpr float kLandingInM = 0.50f;        // the room test's column, this far in from the lip
 constexpr float kRoomFromM = 0.05f;         // ... from this far above the lip
-constexpr float kStandRoomM = 1.90f;        // standing room above the lip (the 1.86 m walk body)
-constexpr float kCrouchRoomM = 1.20f;       // crouch room (NOT established what the crouched walk body measures)
+float kStandRoomM = 1.90f;        // standing room above the lip (the 1.86 m walk body)
+float kCrouchRoomM = 1.20f;       // crouch room (NOT established what the crouched walk body measures)
 constexpr float kFeetBelowCentreM = 0.93f;  // the walk body centre above the feet (CL3: 0.931)
 
 // trace 20261129_1945 (Jay: "base it of X distance moved from the initial grab"): the trigger is the hand's drop since the GRAB, in
@@ -42,9 +50,29 @@ inline bool OldGestureMayRequest(bool haveWall) { return !haveWall; }
 // trace 20261129_1945 (Jay: "We want to skip the games animation"; "I'd prefer we didn't use the slow one"): the lift takes the game's
 // FAST climb-up time - JumpIn180 state 8 -> walk 0.698-0.709 s (11 of 21 native climbs, RUNS CL26-CL28, FINDINGS-CLIMBUP-BYPASS point 10).
 // The speed is set once at the start from the path length; the floor keeps a short path from crawling, the cap = Config maxBodySpeedMps.
-constexpr float kLiftDurationS = 0.70f;
+float kLiftDurationS = 0.70f;
 constexpr float kLiftMinMps = 1.0f, kLiftMaxMps = 4.0f;
 constexpr uint64_t kMaxLiftMs = 2000;   // a lift still running after this = a stall (slow progress that never trips kStallMs)
+
+// Set flexible motor mode. When ON, reduces clearance requirements and allows
+// diagonal movement so smaller gaps (accessible in vanilla) can be entered.
+inline void SetFlexibleMotor(bool enabled)
+{
+    g_flexibleMotor = enabled;
+    if (enabled) {
+        kOverLipFeetM = 0.02f;   // less height needed to clear lip
+        kOnTopInM = 0.25f;       // less horizontal distance past lip
+        kStandRoomM = 1.50f;     // less standing room needed
+        kCrouchRoomM = 0.90f;    // less crouch room needed
+        kLiftDurationS = 0.50f;  // faster lift for smaller gaps
+    } else {
+        kOverLipFeetM = 0.05f;
+        kOnTopInM = 0.45f;
+        kStandRoomM = 1.90f;
+        kCrouchRoomM = 1.20f;
+        kLiftDurationS = 0.70f;
+    }
+}
 
 // A stall falls back to the game's jump-press climb-up only when the old gesture would pass right now (the game's start gates expect
 // that pose); otherwise the climb-up ends and the hold continues 1:1 - the old gesture may still request later.
