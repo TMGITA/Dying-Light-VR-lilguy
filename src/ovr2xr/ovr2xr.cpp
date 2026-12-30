@@ -1136,6 +1136,12 @@ float g_vrDecoupleMaxDeg = 30.0f;
 // Climb: hands pinned to the gripped surface - moving them moves your body.
 // When OFF, hands can drift from the grip point within stretch limits.
 bool  g_climbAttachedHands = true;
+// Climb: body movement response. 0 = hand moves = body moves instantly (1:1,
+// no smoothing delay). Higher = smoother but slower response.
+float g_climbVelocitySmoothS = 0.00f;
+// Climb: hand-to-anchor gap close distance per pull. 0 = gap closes fully on
+// the first pull (no delay between hand moving and body following).
+float g_climbGapClosePullM = 0.00f;
 // Auto-install the aim hook in OBSERVE-ONLY mode (AimHookOverride stays off),
 // so the game's own unmodified ComputeShootDir output is logged without
 // needing the overlay mid-test. For the grapple-hook aim investigation.
@@ -1542,6 +1548,14 @@ const Setting kSettings[] = {
     S_BOOL("vr_climb_attached_hands", g_climbAttachedHands, "Climb: hands attached to surface", "VR Comfort",
            "When ON, your hands stay pinned to the gripped surface and moving them moves your body. "
            "When OFF, hands can drift from the grip point within stretch limits and only downward pulls move you."),
+    S_FLOAT("vr_climb_velocity_smooth", g_climbVelocitySmoothS, 0.00f, 0.50f, "Climb: body movement smoothing (seconds)", "VR Comfort",
+           "Smoothing applied to hand movement before it becomes body movement. "
+           "0 = instant 1:1 response (hand moves = body moves immediately). "
+           "Higher = smoother but more lag between hand and body."),
+    S_FLOAT("vr_climb_gap_close_pull", g_climbGapClosePullM, 0.00f, 0.50f, "Climb: gap-close distance per pull (m)", "VR Comfort",
+           "How far the hand-to-anchor gap closes per pull. "
+           "0 = gap closes fully on the first pull (no delay). "
+           "Higher = gap closes slowly over multiple pulls, creating lag."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -12178,6 +12192,8 @@ namespace dlvr {
 bool MeleeR2SuppressOn() { return g_meleeR2Suppress; }
 bool IsArmJumpActive() { return g_armJumpActive; }
 bool IsClimbAttachedHands() { return g_climbAttachedHands; }
+float ClimbVelocitySmoothS() { return ::g_climbVelocitySmoothS; }
+float ClimbGapClosePullM() { return ::g_climbGapClosePullM; }
 
 const Setting* AllSettings(int& count)
 {
