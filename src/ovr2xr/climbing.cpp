@@ -170,7 +170,7 @@ float g_cuBothBase[2] = { NAN, NAN };
 uint64_t g_cuBothOrder[2] = {};
 ULONGLONG g_cuCrouchTailUntil = 0;   // after a crouched climb-up: keep the crouch while the standing column over the feet is blocked
 unsigned g_cuLines = 0;              // [CLIMBUP] lines this session (first 200)
-LONG64 g_cuStarts = 0, g_cuDones = 0, g_cuStalls = 0, g_cuNoRoom = 0, g_cuReleased = 0, g_cuFallResets = 0;
+LONG64 g_cuStarts = 0, g_cuDones = 0, g_cuStalls = 0, g_cuNoRoom = 0, g_cuReleased = 0, g_cuFallResets = 0, g_cuNativeFirst = 0;
 struct PendingMantle {
     uintptr_t player=0,full=0,body=0;
     uint64_t epoch=0,request=0;
@@ -2109,6 +2109,8 @@ void ClimbGameTick(void* vis)
     frame.enabled=ClimbingEnable;
     Native native{};
     const bool ready=ClimbingEnable && Resolve();
+    // Apply flexible motor setting each tick (cheap: just sets statics).
+    climbup::SetFlexibleMotor(ClimbFlexibleMotor());
     if (ready) { RoomscaleProbeTick(); NativeClimbSurfaceTick(); PoleInstall(); ZipInstall(); FallWindInstall(); }   // PoleInstall: once (trace 20261129_2140); ZipInstall: once (trace 20261201_2100); FallWindInstall: once (trace 20261210_1104)
     const bool nativeOK=ready && RoomscaleLive() && NativeState(native,true) && native.player==local;
     const NativeLedgeSnapshot nativeLedge=ready?NativeLedgeQuery(local):NativeLedgeSnapshot{};
@@ -2847,7 +2849,15 @@ void ClimbGameTick(void* vis)
                 g_cuBothOrder[i]=hold.order;
             }
             const float twoHandPullM=std::isfinite(g_cuBothBase[i]) ? candidateInput.pullDownM-g_cuBothBase[i] : NAN;
-            if (!g_cu.active && climbup::ShouldStart(twoHandPullM,candidateInput.headWallDot,haveWall,
+            // Native-first: try the game's own climb-up animation (awards XP) before our custom motor.
+            if (ClimbNativeFirst() && candidateInput.targetMatches &&
+                mantle::InFinishPose(candidateInput)) {
+                // Native gesture qualifies - don't start our motor; let the game's
+                // own jump press trigger the native climb-up animation (awards XP).
+                ++g_cuNativeFirst;
+                if (g_cuLines++<200)
+                    LOG("[CLIMBUP] NATIVE FIRST - native gesture qualifies, letting the game handle the climb-up");
+            } else if (!g_cu.active && climbup::ShouldStart(twoHandPullM,candidateInput.headWallDot,haveWall,
                     g_cuTriedOrder[i]==hold.order)) {
                 for (int k=0;k<2;++k) if (g_logic.hold[k].active) g_cuTriedOrder[k]=g_logic.hold[k].order;
                 const Vec3 into={-hold.wallOut.x,0,-hold.wallOut.z};

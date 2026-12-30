@@ -1142,6 +1142,18 @@ float g_climbVelocitySmoothS = 0.00f;
 // Climb: hand-to-anchor gap close distance per pull. 0 = gap closes fully on
 // the first pull (no delay between hand moving and body following).
 float g_climbGapClosePullM = 0.00f;
+// Climb: try the game's native climb-up animation first (awards XP, vanilla timings)
+// before falling back to our custom motor. Default OFF.
+bool  g_climbNativeFirst = false;
+// Climb: flexible motor mode - allows entering gaps smaller than the player's
+// hitbox that are still accessible in vanilla, with diagonal/arc movement instead
+// of straight-up-then-straight-in. Default ON.
+bool  g_climbFlexibleMotor = true;
+// Arm-swing jump: input buffer window in seconds. When armed and hands start
+// moving up, the buffer remembers the velocity spike for this long; if both
+// hands then rise from low and reach velocity threshold within the window, the
+// jump fires. 0 = no buffer (default OFF).
+double g_armJumpBufferSeconds = 0.00;
 // Auto-install the aim hook in OBSERVE-ONLY mode (AimHookOverride stays off),
 // so the game's own unmodified ComputeShootDir output is logged without
 // needing the overlay mid-test. For the grapple-hook aim investigation.
@@ -1545,17 +1557,23 @@ const Setting kSettings[] = {
     S_FLOAT("vr_arm_jump_max_arm_time", g_armJumpMaxArmTime, 0.30, 3.00, "Arm-swing jump: max arming time", "VR Comfort",
            "Maximum seconds the jump stays armed without firing before disarming. "
            "Prevents the jump from staying armed indefinitely while running."),
-    S_BOOL("vr_climb_attached_hands", g_climbAttachedHands, "Climb: hands attached to surface", "VR Comfort",
-           "When ON, your hands stay pinned to the gripped surface and moving them moves your body. "
-           "When OFF, hands can drift from the grip point within stretch limits and only downward pulls move you."),
-    S_FLOAT("vr_climb_velocity_smooth", g_climbVelocitySmoothS, 0.00f, 0.50f, "Climb: body movement smoothing (seconds)", "VR Comfort",
-           "Smoothing applied to hand movement before it becomes body movement. "
-           "0 = instant 1:1 response (hand moves = body moves immediately). "
-           "Higher = smoother but more lag between hand and body."),
     S_FLOAT("vr_climb_gap_close_pull", g_climbGapClosePullM, 0.00f, 0.50f, "Climb: gap-close distance per pull (m)", "VR Comfort",
            "How far the hand-to-anchor gap closes per pull. "
            "0 = gap closes fully on the first pull (no delay). "
            "Higher = gap closes slowly over multiple pulls, creating lag."),
+    S_BOOL("vr_climb_native_first", g_climbNativeFirst, "Climb: native animation first (XP)", "VR Comfort",
+           "Try the game's own climb-up animation first (awards climbing XP), falling back "
+           "to our custom motor when the native gesture doesn't qualify. OFF = our custom "
+           "motor always handles climb-ups (no XP, but faster)."),
+    S_BOOL("vr_climb_flexible_motor", g_climbFlexibleMotor, "Climb: flexible motor (small gaps)", "VR Comfort",
+           "When ON, the custom climb motor allows entering gaps smaller than the player's "
+           "hitbox that are still accessible in vanilla, with diagonal/arc movement instead "
+           "of straight-up-then-straight-in. OFF = rigid motor (current behavior)."),
+    S_FLOAT("vr_arm_jump_buffer", g_armJumpBufferSeconds, 0.00f, 0.20f, "Arm-swing jump: input buffer (seconds)", "VR Comfort",
+           "Input buffer for the arm-swing jump. When armed and hands start moving up, the "
+           "buffer remembers the velocity spike for this long; if both hands then rise from "
+           "low and reach velocity threshold within the window, the jump fires. "
+           "0 = no buffer (default OFF)."),
     S_BOOL("aim_hook_auto_observe", g_aimHookAutoObserve,
            "Aim hook: auto-install (observe only)", "Aim",
            "Installs the aim hook at startup with AimHookOverride forced OFF, "
@@ -12194,6 +12212,9 @@ bool IsArmJumpActive() { return g_armJumpActive; }
 bool IsClimbAttachedHands() { return g_climbAttachedHands; }
 float ClimbVelocitySmoothS() { return ::g_climbVelocitySmoothS; }
 float ClimbGapClosePullM() { return ::g_climbGapClosePullM; }
+bool ClimbNativeFirst() { return g_climbNativeFirst; }
+bool ClimbFlexibleMotor() { return g_climbFlexibleMotor; }
+double ArmJumpBufferSeconds() { return g_armJumpBufferSeconds; }
 
 const Setting* AllSettings(int& count)
 {
@@ -13459,7 +13480,8 @@ bool ArmSwingSprintPoll(bool blocked)
     static dlvr::armsprint::SprintHold hold;
     static dlvr::armsprint::ArmSwingJump jumpGesture;
     jumpGesture.Configure(g_armJumpArmBelowHead, g_armJumpUpVelocity, g_armJumpMinRise,
-                          g_armJumpVelWindow, g_armJumpCooldown, g_armJumpMaxArmTime);
+                          g_armJumpVelWindow, g_armJumpCooldown, g_armJumpMaxArmTime,
+                          g_armJumpBufferSeconds);
     static dlvr::armsprint::AirSprint air;
     static bool wasEnabled = false, wasRunning = false, wasSprinting = false;
     const auto cancel = [&] { gesture.Reset(); hold.Reset(); jumpGesture.Reset(); air.Reset(); button = {}; wasRunning = wasSprinting = false; return false; };

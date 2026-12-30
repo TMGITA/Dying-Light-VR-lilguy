@@ -33,6 +33,9 @@ void ClimbCancel(const char* why = nullptr);
 bool ClimbOwnsArms(); // a hold / handover / mantle / running pull-up / climbing flight (trace 20261204_1740) - swing.cpp's hit gate
 bool IsArmJumpActive(); // true while an arm-swing jump just fired - suppresses melee hits
 bool IsClimbAttachedHands(); // hands pinned to surface, body follows hand movement
+bool ClimbNativeFirst();     // native climb-up first (XP) - try game's animation first
+bool ClimbFlexibleMotor();   // flexible climbing motor (small gaps) on/off
+double ArmJumpBufferSeconds(); // arm-swing jump input buffer seconds
 // trace 20261128_1430 B3: the active hold's head . into-the-wall (1 = facing the wall), published each climbing tick while a hold is
 // active; NaN when no hold / no wall direction / no head. Any thread (interlocked).
 float ClimbHeadIntoWallDot();
