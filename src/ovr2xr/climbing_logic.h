@@ -9,6 +9,8 @@
 
 namespace dlvr {
 bool IsClimbAttachedHands();
+float ClimbVelocitySmoothS();
+float ClimbGapClosePullM();
 namespace climbing {
 
 struct Vec3 { float x = 0, y = 0, z = 0; };
@@ -33,7 +35,7 @@ struct Config {
     // trace 20261127_2215 W1 (Jay: "Go with .45, we'll lower it if need be - Every grab"): handReachM 0.25 -> 0.45 (RUN CL19: 18 of 36
     // misses had the game's edge 0.25-0.45 m from the hand). The gap now closes over max(gapClosePullM, the gap) of pull (W2).
     float handReachM = 0.45f, probeEdgeReachM = 0.25f;
-    float gapClosePullM = 0.10f;
+    float gapClosePullM = 0.00f;   // 0 = no delay: hand-to-anchor gap closes instantly on pull
     // trace 20261127_1600b (Jay: "Go ahead"): while a pull's rise is refused (a roof overhead - RUN CL6's carport), the pull's vertical
     // part also carries the body horizontally out toward and past the held edge's line, at most swingMaxM per hold (0 disables).
     // trace 20261127_1655 (Jay: "Yes, build both"): 0.9 -> 1.1 (RUN CL8: up to 0.43 m under + 0.55 m clear), and the swing moves out
@@ -49,7 +51,7 @@ struct Config {
     float maxHandSpeedMps = 12.0f, maxHandStepM = 0.35f;
     // 2026-11-27 (trace 20261127_1545, Jay "Yes, build all three"): 2.0 -> 4.0. RUN CL5: strong pulls (0.88-0.94 m) rose only
     // 0.15-0.24 m; the excess of a pull faster than the cap is discarded, never queued. A starting value, not measured.
-    float maxBodySpeedMps = 4.0f, velocitySmoothS = 0.023f;
+    float maxBodySpeedMps = 4.0f, velocitySmoothS = 0.00f;   // 0 = no smoothing: hand movement = body movement, instant
     // trace 20261127_1740 (Jay: "Yes, build both"): the swing's sideways part is capped on its own (RUN CL10: one cap on the whole
     // vector cut the lift to ~1.5 m/s under a 2.5x swing); the motion budget then carries up to maxTotalBodySpeedMps (> sqrt(4^2+4^2)).
     float maxSwingSpeedMps = 4.0f, maxTotalBodySpeedMps = 6.0f;
@@ -805,12 +807,12 @@ inline Out Step(State& s, const Frame& f, const Config& c = Config{})
     Vec3 world = pulled;
     Hold& owner = s.hold[s.activeHand];
     const float pullDistance = Length(pulled);
-    if (c.gapClosePullM > 0 && owner.gapStartM > 0.0005f && owner.gapClosedM < owner.gapStartM && std::isfinite(pullDistance)) {
+    if (dlvr::ClimbGapClosePullM() > 0 && owner.gapStartM > 0.0005f && owner.gapClosedM < owner.gapStartM && std::isfinite(pullDistance)) {
         const Vec3 gap = Sub(owner.anchor,f.hand[s.activeHand].worldPos);
         const float gapNow = Length(gap);
         if (std::isfinite(gapNow) && gapNow > 0.0005f) {
             // trace 20261127_2215 W2: over max(gapClosePullM, the gap) of pull - a 0.45 m gap no longer closes 4.5x faster than the pull.
-            const float closeOver = std::fmax(c.gapClosePullM,owner.gapStartM);
+            const float closeOver = std::fmax(dlvr::ClimbGapClosePullM(),owner.gapStartM);
             const float step = std::fmin(std::fmin(owner.gapStartM*pullDistance/closeOver,gapNow),
                                          owner.gapStartM-owner.gapClosedM);
             Vec3 extra = Mul(gap,step/gapNow);
@@ -873,7 +875,7 @@ inline Out Step(State& s, const Frame& f, const Config& c = Config{})
     if (!std::isfinite(speed) || speed <= 0) { s.velocity={}; return out; }
     const Vec3 direction = Mul(combined,1.0f/speed);
     const Vec3 wanted = combined;
-    const float alpha = c.velocitySmoothS > 0 ? 1.0f-std::exp(-motionDt/c.velocitySmoothS) : 1.0f;
+    const float alpha = dlvr::ClimbVelocitySmoothS() > 0 ? 1.0f-std::exp(-motionDt/dlvr::ClimbVelocitySmoothS()) : 1.0f;
     const Vec3 smooth = Add(s.velocity,Mul(Sub(wanted,s.velocity),alpha));
     // No sideways history, overshoot or delayed reversal. Starts are smoothed; stops are immediate.
     const float along = std::fmax(0.0f,std::fmin(speed,Dot(smooth,direction)));
